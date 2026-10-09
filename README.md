@@ -147,6 +147,8 @@ import (
 
 The driver registers itself automatically.
 
+If no adapter package is imported, `dberr.Wrap` returns errors unchanged (they are not classified), so always import the adapter for your database.
+
 Then wrap database errors at the repository/data-access boundary:
 
 ```go
@@ -190,6 +192,14 @@ The core package defines common database error categories.
 | `ErrInternal`       | Internal or otherwise unclassified database error              |
 | `ErrNoRowsAffected` | Operation completed but affected no rows                       |
 | `ErrForbidden`      | Database operation is forbidden by application/database rules  |
+
+`ErrNoRowsAffected` and `ErrForbidden` are application-level sentinels: driver adapters do not produce them. Use them to classify errors in your own code:
+
+```go
+if n == 0 {
+    return dberr.ErrNoRowsAffected
+}
+```
 
 ## Infrastructure errors
 
@@ -247,6 +257,31 @@ This allows applications to use the common abstraction while still having access
 ---
 
 # Structured errors
+
+## dberr.Error
+
+Every non-nil error returned by `dberr.Wrap` is a `*dberr.Error`:
+
+```go
+type Error struct {
+    Msg  string // human-readable message
+    Code string // driver-specific code
+    Err  error  // classification chain
+}
+```
+
+`Msg` is the human-readable message — the value returned by `Error()`.
+
+`Code` depends on the adapter:
+
+| Adapter    | `Code` examples                          |
+| ---------- | ---------------------------------------- |
+| PostgreSQL | SQLSTATE (`23505`, `40P01`)              |
+| MySQL      | numeric error code (`1062`)              |
+| SQLite     | result code (`2067`)                     |
+| fallbacks  | markers (`internal`, `timeout`, `canceled`, `no_rows`) |
+
+Because the meaning of `Code` varies, prefer `errors.Is` / `errors.As` over switching on `Code`.
 
 ## ConflictError
 
@@ -335,11 +370,12 @@ Validation types:
 
 ```go
 const (
-    ValidationNotNull       ValidationType = "not_null"
-    ValidationCheck         ValidationType = "check"
-    ValidationTypeMismatch  ValidationType = "type_mismatch"
-    ValidationOutOfRange    ValidationType = "out_of_range"
-    ValidationInvalidFormat ValidationType = "invalid_format"
+    ValidationNotNull           ValidationType = "not_null"
+    ValidationCheck             ValidationType = "check"
+    ValidationTypeMismatch      ValidationType = "type_mismatch"
+    ValidationOutOfRange        ValidationType = "out_of_range"
+    ValidationInvalidFormat     ValidationType = "invalid_format"
+    ValidationInvalidDefinition ValidationType = "invalid_definition"
 )
 ```
 
@@ -364,6 +400,9 @@ if errors.As(err, &validationErr) {
 
     case dberr.ValidationInvalidFormat:
         // invalid representation
+
+    case dberr.ValidationInvalidDefinition:
+        // invalid database object definition
     }
 }
 ```
@@ -453,12 +492,16 @@ PostgreSQL provides particularly rich error metadata through `pgconn.PgError`, i
 | `23503` FOREIGN KEY            | `ForeignKeyError`      | table, column, constraint, referenced information when provided |
 | `23502` NOT NULL               | `ValidationError`      | table, column, constraint                                       |
 | `23514` CHECK                  | `ValidationError`      | table, column, constraint                                       |
+| `22003` numeric out of range   | `ValidationError`      | out of range                                                    |
+| `42830` invalid FK definition  | `ValidationError`      | invalid definition                                              |
 | `40001` serialization failure  | `TransactionError`     | serialization                                                   |
 | `40P01` deadlock               | `TransactionError`     | deadlock                                                        |
 | `25006` read-only transaction  | `ErrReadOnly`          | SQLSTATE                                                        |
 | `42501` insufficient privilege | `ErrPermission`        | SQLSTATE                                                        |
 | `57014` query canceled         | `ErrCanceled`          | SQLSTATE                                                        |
 | connection-related `08xxx`     | `ErrConnection`        | SQLSTATE                                                        |
+| `53300` too many connections   | `ErrConnection`        | SQLSTATE                                                        |
+| `57P01`–`57P03` server shutdown / not accepting connections | `ErrConnection` | SQLSTATE |
 | `pgx.ErrNoRows`                | `ErrNotFound`          | original pgx error                                              |
 | `pgx.ErrTxClosed`              | `TransactionError`     | closed                                                          |
 | `pgx.ErrTxCommitRollback`      | `TransactionError`     | aborted                                                         |
@@ -521,6 +564,12 @@ modernc.org/sqlite
 | `7` `SQLITE_NOMEM`                    | `ErrInternal`                | memory allocation failure    |
 | `18` `SQLITE_TOOBIG`                  | `ValidationError`            | out of range/size            |
 | `20` `SQLITE_MISMATCH`                | `ValidationError`            | type mismatch                |
+| `4` `SQLITE_ABORT`                    | `TransactionError`           | aborted                      |
+| other constraint subtypes             | `ValidationError`            | check                        |
+| `sql.ErrNoRows`                       | `ErrNotFound`                | original database/sql error  |
+| `sql.ErrTxDone`                       | `TransactionError`           | closed                       |
+
+SQLite classification first matches the full result code and falls back to masking it with `0xFF` (the primary result code). Extended subcodes that are not listed explicitly — for example `SQLITE_CONSTRAINT_TRIGGER` (`1811`) — therefore still map to the correct category.
 
 SQLite does not expose the same structured table/column/constraint metadata as PostgreSQL through `modernc.org/sqlite`. Therefore `ConflictError`, `ForeignKeyError` and `ValidationError` may contain only the information that can be reliably derived from the SQLite result code.
 
@@ -571,6 +620,7 @@ This information is preserved by `dberr`.
 | `1452` no referenced row     | `ForeignKeyError`            | error code/message               |
 | `1048` bad NULL              | `ValidationError`            | not-null                         |
 | `3819` CHECK violation       | `ValidationError`            | check                            |
+| `4025` CHECK violation (MariaDB) | `ValidationError`         | check                            |
 | `1213` deadlock              | `TransactionError`           | deadlock, retryable              |
 | `1205` lock wait timeout     | `ErrTimeout`, `ErrRetryable` | lock timeout                     |
 | read-only transaction errors | `ErrReadOnly`                | SQLSTATE/code                    |
@@ -580,6 +630,8 @@ This information is preserved by `dberr`.
 | `1040` too many connections  | `ErrConnection`              | SQLSTATE/code                    |
 | `2006` server gone away      | `ErrConnection`              | SQLSTATE/code                    |
 | `2013` server lost           | `ErrConnection`              | SQLSTATE/code                    |
+| `sql.ErrNoRows`              | `ErrNotFound`                | original database/sql error      |
+| `sql.ErrTxDone`              | `TransactionError`           | closed                           |
 
 Example:
 
@@ -801,19 +853,33 @@ errors.Join(...)
 
 rather than introducing a custom error inspection API.
 
+## 6. One driver adapter per process
+
+A process registers a single global driver adapter, so an application should use dberr with one database system per adapter. Importing two adapters makes the last registered one win, and errors from the other database system will not be classified.
+
+Adapters register themselves from `init`, which means registration happens before `main`. If no adapter package is imported, `dberr.Wrap` returns the error unchanged instead of panicking.
+
 ---
 
 # Project structure
 
 ```text
 dberr/
+├── go.work
 ├── dberr.go
+├── dberr_test.go
+├── dberr_internal_test.go
 ├── error.go
+├── error_test.go
 ├── errors.go
 ├── conflict.go
+├── conflict_test.go
 ├── foreign_key.go
+├── foreign_key_test.go
 ├── transaction.go
+├── transaction_test.go
 ├── validation.go
+├── validation_test.go
 │
 ├── pgx/
 │   ├── pgx.go
@@ -832,10 +898,27 @@ dberr/
 
 # Testing
 
-Run all tests:
+The repository is a Go workspace: the `go.work` file at the root ties the core module and the three adapter modules together, so local changes to the core package are visible to adapter tests.
+
+Run all tests from the repository root:
 
 ```bash
 go test ./...
+```
+
+If your toolchain does not include workspace packages in `./...`, run the tests module by module:
+
+```bash
+go test ./...
+(cd pgx && go test ./...)
+(cd mysql && go test ./...)
+(cd sqlite3 && go test ./...)
+```
+
+If `go.work` is missing, recreate it with:
+
+```bash
+go work init . ./mysql ./pgx ./sqlite3
 ```
 
 The project tests both:

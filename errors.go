@@ -67,4 +67,11 @@ var (
 	// ErrInternal indicates an unexpected database or driver error that cannot
 	// be classified more specifically.
 	ErrInternal = errors.New("internal database error")
+
+	// Application-level.
+
+	// ErrForbidden indicates that the operation is forbidden by application
+	// or database rules. Driver adapters do not produce it; it is intended
+	// for application-level classification.
+	ErrForbidden = errors.New("operation forbidden")
 )

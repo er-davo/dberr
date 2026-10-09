@@ -60,8 +60,14 @@ const (
 	pgInsufficientPrivilege = "42501"
 	pgInvalidForeignKey     = "42830"
 
+	// Class 53 — Insufficient Resources.
+	pgTooManyConnections = "53300"
+
 	// Class 57 — Operator Intervention.
-	pgQueryCanceled = "57014"
+	pgQueryCanceled    = "57014"
+	pgAdminShutdown    = "57P01"
+	pgCrashShutdown    = "57P02"
+	pgCannotConnectNow = "57P03"
 )
 
 type pgxDriver struct{}
@@ -202,7 +208,6 @@ func (p *pgxDriver) wrapPgError(original error, pgErr *pgconn.PgError) error {
 		)
 
 	case pgStringDataRightTruncation,
-		pgNumericValueOutOfRange,
 		pgInvalidTextRepresentation,
 		pgInvalidBinaryRepresentation:
 		validationErr := &dberr.ValidationError{
@@ -212,6 +217,18 @@ func (p *pgxDriver) wrapPgError(original error, pgErr *pgconn.PgError) error {
 
 		return makeErr(
 			"invalid database value",
+			pgErr.Code,
+			validationErr,
+		)
+
+	case pgNumericValueOutOfRange:
+		validationErr := &dberr.ValidationError{
+			Type: dberr.ValidationOutOfRange,
+			Err:  original,
+		}
+
+		return makeErr(
+			"numeric value out of range",
 			pgErr.Code,
 			validationErr,
 		)
@@ -279,7 +296,11 @@ func (p *pgxDriver) wrapPgError(original error, pgErr *pgconn.PgError) error {
 		pgConnectionFailure,
 		pgUnableToEstablish,
 		pgTransactionResolutionUnknown,
-		pgProtocolViolation:
+		pgProtocolViolation,
+		pgTooManyConnections,
+		pgAdminShutdown,
+		pgCrashShutdown,
+		pgCannotConnectNow:
 		return makeErr(
 			"database connection error",
 			pgErr.Code,
@@ -288,7 +309,7 @@ func (p *pgxDriver) wrapPgError(original error, pgErr *pgconn.PgError) error {
 
 	case pgInvalidForeignKey:
 		validationErr := &dberr.ValidationError{
-			Type: dberr.ValidationCheck,
+			Type: dberr.ValidationInvalidDefinition,
 			Err:  original,
 		}
 

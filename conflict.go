@@ -16,7 +16,20 @@ type ConflictError struct {
 }
 
 func (e *ConflictError) Error() string {
-	return "database conflict"
+	msg := "database conflict"
+	if e.Type != "" {
+		msg += ", type=" + string(e.Type)
+	}
+	if e.Table != "" {
+		msg += ", table=" + e.Table
+	}
+	if e.Column != "" {
+		msg += ", column=" + e.Column
+	}
+	if e.Constraint != "" {
+		msg += ", constraint=" + e.Constraint
+	}
+	return msg
 }
 
 func (e *ConflictError) Unwrap() error {

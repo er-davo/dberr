@@ -80,3 +80,46 @@ func TestTransactionErrorDoesNotMatchWrongType(t *testing.T) {
 		t.Fatal("closed transaction must not match ErrTransactionAborted")
 	}
 }
+
+func TestTransactionErrorRetryable(t *testing.T) {
+	tests := []struct {
+		name string
+		typ  dberr.TransactionType
+		want bool
+	}{
+		{
+			name: "deadlock",
+			typ:  dberr.TransactionDeadlock,
+			want: true,
+		},
+		{
+			name: "serialization",
+			typ:  dberr.TransactionSerialization,
+			want: true,
+		},
+		{
+			name: "closed",
+			typ:  dberr.TransactionClosed,
+			want: false,
+		},
+		{
+			name: "aborted",
+			typ:  dberr.TransactionAborted,
+			want: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := &dberr.TransactionError{Type: tt.typ}
+
+			if got := errors.Is(err, dberr.ErrRetryable); got != tt.want {
+				t.Fatalf(
+					"errors.Is(ErrRetryable) = %v, want %v",
+					got,
+					tt.want,
+				)
+			}
+		})
+	}
+}

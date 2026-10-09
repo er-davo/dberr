@@ -2,6 +2,7 @@ package mysql
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -37,6 +38,9 @@ const (
 	mysqlBadNullError             = 1048
 	mysqlCheckConstraintViolation = 3819
 
+	// MariaDB reports CHECK violations with a different code than MySQL.
+	mysqlMariaDBCheckViolation = 4025
+
 	// Transactions / locking.
 	mysqlLockWaitTimeout = 1205
 	mysqlDeadlock        = 1213
@@ -47,7 +51,6 @@ const (
 	mysqlAccessDeniedForUser = 1045
 	mysqlTableAccessDenied   = 1142
 	mysqlColumnAccessDenied  = 1143
-	mysqlDBAccessDenied      = 1044
 
 	// Connection / server.
 	mysqlTooManyConnections = 1040
@@ -78,6 +81,23 @@ func (m *mysqlDriver) Wrap(err error) error {
 			"timeout",
 			errors.Join(dberr.ErrTimeout, err),
 		)
+	}
+
+	// database/sql sentinels.
+
+	if errors.Is(err, sql.ErrNoRows) {
+		return makeErr(
+			"record not found",
+			"no_rows",
+			errors.Join(dberr.ErrNotFound, err),
+		)
+	}
+
+	if errors.Is(err, sql.ErrTxDone) {
+		return &dberr.TransactionError{
+			Type: dberr.TransactionClosed,
+			Err:  err,
+		}
 	}
 
 	// MySQL driver errors.
@@ -176,7 +196,8 @@ func (m *mysqlDriver) wrapMySQLError(
 			validationErr,
 		)
 
-	case mysqlCheckConstraintViolation:
+	case mysqlCheckConstraintViolation,
+		mysqlMariaDBCheckViolation:
 		validationErr := &dberr.ValidationError{
 			Type: dberr.ValidationCheck,
 			Err:  original,

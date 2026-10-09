@@ -32,6 +32,10 @@ func TestValidationError(t *testing.T) {
 			name: "invalid format",
 			typ:  dberr.ValidationInvalidFormat,
 		},
+		{
+			name: "invalid definition",
+			typ:  dberr.ValidationInvalidDefinition,
+		},
 	}
 
 	for _, tt := range tests {

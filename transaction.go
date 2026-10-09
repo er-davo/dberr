@@ -15,7 +15,11 @@ type TransactionError struct {
 }
 
 func (e *TransactionError) Error() string {
-	return "database transaction error"
+	msg := "database transaction error"
+	if e.Type != "" {
+		msg += ", type=" + string(e.Type)
+	}
+	return msg
 }
 
 func (e *TransactionError) Unwrap() error {
@@ -30,6 +34,9 @@ func (e *TransactionError) Is(target error) bool {
 		return e.Type == TransactionClosed
 	case ErrTransactionAborted:
 		return e.Type == TransactionAborted
+	case ErrRetryable:
+		return e.Type == TransactionDeadlock ||
+			e.Type == TransactionSerialization
 	default:
 		return false
 	}

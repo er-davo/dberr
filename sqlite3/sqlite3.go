@@ -2,6 +2,7 @@ package sqlite3
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 
@@ -88,6 +89,23 @@ func (s *sqliteDriver) Wrap(err error) error {
 			"timeout",
 			errors.Join(dberr.ErrTimeout, err),
 		)
+	}
+
+	// database/sql sentinels.
+
+	if errors.Is(err, sql.ErrNoRows) {
+		return makeErr(
+			"record not found",
+			"no_rows",
+			errors.Join(dberr.ErrNotFound, err),
+		)
+	}
+
+	if errors.Is(err, sql.ErrTxDone) {
+		return &dberr.TransactionError{
+			Type: dberr.TransactionClosed,
+			Err:  err,
+		}
 	}
 
 	var sqlErr *sqlite.Error
@@ -374,6 +392,129 @@ func (s *sqliteDriver) wrapSQLiteError(
 			"database error",
 			codeStr,
 			errors.Join(dberr.ErrInternal, original),
+		)
+
+	default:
+		return s.wrapByPrimaryCode(original, code, codeStr)
+	}
+}
+
+// wrapByPrimaryCode classifies SQLite errors that are not explicitly handled
+// by the main switch above. SQLite extended result codes are encoded as
+// primary + (subtype << 8), so masking with 0xFF recovers the category code.
+// This way unlisted extended subtypes — for example
+// SQLITE_CONSTRAINT_TRIGGER (1811) — and plain primary codes such as
+// SQLITE_ABORT (4) still land in the correct dberr category instead of
+// falling into the generic "internal" bucket.
+func (s *sqliteDriver) wrapByPrimaryCode(
+	original error,
+	code int,
+	codeStr string,
+) error {
+	primary := code & 0xFF
+
+	switch primary {
+	case sqliteConstraint:
+		validationErr := &dberr.ValidationError{
+			Type: dberr.ValidationCheck,
+			Err:  original,
+		}
+		return makeErr(
+			"database constraint violation",
+			codeStr,
+			validationErr,
+		)
+
+	case sqliteAbort:
+		txErr := &dberr.TransactionError{
+			Type: dberr.TransactionAborted,
+			Err:  original,
+		}
+		return makeErr(
+			"database operation aborted",
+			codeStr,
+			errors.Join(txErr, dberr.ErrTransaction),
+		)
+
+	case sqliteBusy:
+		return makeErr(
+			"database is busy",
+			codeStr,
+			errors.Join(dberr.ErrRetryable, original),
+		)
+
+	case sqliteLocked:
+		return makeErr(
+			"database is locked",
+			codeStr,
+			errors.Join(dberr.ErrRetryable, original),
+		)
+
+	case sqliteReadOnly:
+		return makeErr(
+			"database is read-only",
+			codeStr,
+			errors.Join(dberr.ErrReadOnly, original),
+		)
+
+	case sqlitePerm, sqliteAuth:
+		return makeErr(
+			"database permission denied",
+			codeStr,
+			errors.Join(dberr.ErrPermission, original),
+		)
+
+	case sqliteInterrupt:
+		return makeErr(
+			"database operation canceled",
+			codeStr,
+			errors.Join(dberr.ErrCanceled, original),
+		)
+
+	case sqliteCantOpen:
+		return makeErr(
+			"database connection could not be opened",
+			codeStr,
+			errors.Join(dberr.ErrConnection, original),
+		)
+
+	case sqliteIOErr:
+		return makeErr(
+			"database I/O error",
+			codeStr,
+			errors.Join(dberr.ErrInternal, original),
+		)
+
+	case sqliteCorrupt:
+		return makeErr(
+			"database is corrupted",
+			codeStr,
+			errors.Join(dberr.ErrInternal, original),
+		)
+
+	case sqliteFull:
+		return makeErr(
+			"database or disk is full",
+			codeStr,
+			errors.Join(dberr.ErrInternal, original),
+		)
+
+	case sqliteNoMem:
+		return makeErr(
+			"database memory allocation failed",
+			codeStr,
+			errors.Join(dberr.ErrInternal, original),
+		)
+
+	case sqliteMismatch:
+		validationErr := &dberr.ValidationError{
+			Type: dberr.ValidationTypeMismatch,
+			Err:  original,
+		}
+		return makeErr(
+			"database type mismatch",
+			codeStr,
+			validationErr,
 		)
 
 	default:

@@ -8,6 +8,10 @@ const (
 	ValidationTypeMismatch  ValidationType = "type_mismatch"
 	ValidationOutOfRange    ValidationType = "out_of_range"
 	ValidationInvalidFormat ValidationType = "invalid_format"
+
+	// ValidationInvalidDefinition indicates that a database object
+	// definition (for example a foreign key definition) is invalid.
+	ValidationInvalidDefinition ValidationType = "invalid_definition"
 )
 
 type ValidationError struct {
@@ -19,7 +23,20 @@ type ValidationError struct {
 }
 
 func (e *ValidationError) Error() string {
-	return "database validation failed"
+	msg := "database validation failed"
+	if e.Type != "" {
+		msg += ", type=" + string(e.Type)
+	}
+	if e.Table != "" {
+		msg += ", table=" + e.Table
+	}
+	if e.Column != "" {
+		msg += ", column=" + e.Column
+	}
+	if e.Constraint != "" {
+		msg += ", constraint=" + e.Constraint
+	}
+	return msg
 }
 
 func (e *ValidationError) Unwrap() error {

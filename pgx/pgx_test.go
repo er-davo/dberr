@@ -1,6 +1,7 @@
 package pgx
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -278,5 +279,160 @@ func TestWrap_SerializationFailure(t *testing.T) {
 
 	if txErr.Type != dberr.TransactionSerialization {
 		t.Fatalf("expected serialization, got %q", txErr.Type)
+	}
+}
+
+func TestWrap_ContextCanceled(t *testing.T) {
+	err := (&pgxDriver{}).Wrap(context.Canceled)
+
+	if !errors.Is(err, dberr.ErrCanceled) {
+		t.Fatal("expected ErrCanceled")
+	}
+
+	if !errors.Is(err, context.Canceled) {
+		t.Fatal("expected original context.Canceled")
+	}
+}
+
+func TestWrap_DeadlineExceeded(t *testing.T) {
+	err := (&pgxDriver{}).Wrap(context.DeadlineExceeded)
+
+	if !errors.Is(err, dberr.ErrTimeout) {
+		t.Fatal("expected ErrTimeout")
+	}
+
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal("expected original context.DeadlineExceeded")
+	}
+}
+
+func TestWrap_TxCommitRollback(t *testing.T) {
+	err := (&pgxDriver{}).Wrap(pgx.ErrTxCommitRollback)
+
+	if !errors.Is(err, dberr.ErrTransaction) {
+		t.Fatal("expected ErrTransaction")
+	}
+
+	if !errors.Is(err, dberr.ErrTransactionAborted) {
+		t.Fatal("expected ErrTransactionAborted")
+	}
+
+	var txErr *dberr.TransactionError
+	if !errors.As(err, &txErr) {
+		t.Fatal("expected TransactionError")
+	}
+
+	if txErr.Type != dberr.TransactionAborted {
+		t.Fatalf("expected aborted, got %q", txErr.Type)
+	}
+
+	if !errors.Is(err, pgx.ErrTxCommitRollback) {
+		t.Fatal("expected original pgx.ErrTxCommitRollback")
+	}
+}
+
+func TestWrap_QueryCanceled(t *testing.T) {
+	original := &pgconn.PgError{Code: "57014"}
+
+	err := (&pgxDriver{}).Wrap(original)
+
+	if !errors.Is(err, dberr.ErrCanceled) {
+		t.Fatal("expected ErrCanceled")
+	}
+
+	if !errors.Is(err, original) {
+		t.Fatal("expected original PgError")
+	}
+}
+
+func TestWrap_ConnectionErrors(t *testing.T) {
+	for _, code := range []string{"08006", "53300", "57P01", "57P03"} {
+		t.Run(code, func(t *testing.T) {
+			original := &pgconn.PgError{Code: code}
+
+			err := (&pgxDriver{}).Wrap(original)
+
+			if !errors.Is(err, dberr.ErrConnection) {
+				t.Fatal("expected ErrConnection")
+			}
+
+			if !errors.Is(err, original) {
+				t.Fatal("expected original PgError")
+			}
+		})
+	}
+}
+
+func TestWrap_InvalidForeignKeyDefinition(t *testing.T) {
+	original := &pgconn.PgError{Code: "42830"}
+
+	err := (&pgxDriver{}).Wrap(original)
+
+	if !errors.Is(err, dberr.ErrValidation) {
+		t.Fatal("expected ErrValidation")
+	}
+
+	var validationErr *dberr.ValidationError
+	if !errors.As(err, &validationErr) {
+		t.Fatal("expected ValidationError")
+	}
+
+	if validationErr.Type != dberr.ValidationInvalidDefinition {
+		t.Fatalf(
+			"expected invalid definition, got %q",
+			validationErr.Type,
+		)
+	}
+}
+
+func TestWrap_NumericValueOutOfRange(t *testing.T) {
+	original := &pgconn.PgError{Code: "22003"}
+
+	err := (&pgxDriver{}).Wrap(original)
+
+	if !errors.Is(err, dberr.ErrValidation) {
+		t.Fatal("expected ErrValidation")
+	}
+
+	var validationErr *dberr.ValidationError
+	if !errors.As(err, &validationErr) {
+		t.Fatal("expected ValidationError")
+	}
+
+	if validationErr.Type != dberr.ValidationOutOfRange {
+		t.Fatalf("expected out of range, got %q", validationErr.Type)
+	}
+}
+
+func TestWrap_InvalidTextRepresentation(t *testing.T) {
+	original := &pgconn.PgError{Code: "22P02"}
+
+	err := (&pgxDriver{}).Wrap(original)
+
+	if !errors.Is(err, dberr.ErrValidation) {
+		t.Fatal("expected ErrValidation")
+	}
+
+	var validationErr *dberr.ValidationError
+	if !errors.As(err, &validationErr) {
+		t.Fatal("expected ValidationError")
+	}
+
+	if validationErr.Type != dberr.ValidationInvalidFormat {
+		t.Fatalf("expected invalid format, got %q", validationErr.Type)
+	}
+}
+
+func TestWrap_UnknownCode(t *testing.T) {
+	original := &pgconn.PgError{Code: "42P01"}
+
+	err := (&pgxDriver{}).Wrap(original)
+
+	if !errors.Is(err, dberr.ErrInternal) {
+		t.Fatal("expected ErrInternal")
+	}
+
+	if !errors.Is(err, original) {
+		t.Fatal("expected original PgError")
 	}
 }

@@ -1,7 +1,10 @@
 package mysql
 
 import (
+	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/er-davo/dberr"
@@ -85,7 +88,7 @@ func TestWrap_ForeignKeyViolation(t *testing.T) {
 	}
 
 	for _, code := range tests {
-		t.Run(string(rune(code)), func(t *testing.T) {
+		t.Run(fmt.Sprintf("%d", code), func(t *testing.T) {
 			original := &gomysql.MySQLError{
 				Number:  code,
 				Message: "foreign key violation",
@@ -210,7 +213,7 @@ func TestWrap_PermissionDenied(t *testing.T) {
 	}
 
 	for _, code := range tests {
-		t.Run(string(rune(code)), func(t *testing.T) {
+		t.Run(fmt.Sprintf("%d", code), func(t *testing.T) {
 			err := (&mysqlDriver{}).Wrap(&gomysql.MySQLError{
 				Number: code,
 			})
@@ -224,7 +227,7 @@ func TestWrap_PermissionDenied(t *testing.T) {
 
 func TestWrap_ReadOnly(t *testing.T) {
 	for _, code := range []uint16{1207, 1290} {
-		t.Run(string(rune(code)), func(t *testing.T) {
+		t.Run(fmt.Sprintf("%d", code), func(t *testing.T) {
 			err := (&mysqlDriver{}).Wrap(&gomysql.MySQLError{
 				Number: code,
 			})
@@ -244,7 +247,7 @@ func TestWrap_ConnectionError(t *testing.T) {
 	}
 
 	for _, code := range tests {
-		t.Run(string(rune(code)), func(t *testing.T) {
+		t.Run(fmt.Sprintf("%d", code), func(t *testing.T) {
 			err := (&mysqlDriver{}).Wrap(&gomysql.MySQLError{
 				Number: code,
 			})
@@ -287,5 +290,90 @@ func TestExtractConstraint(t *testing.T) {
 				t.Fatalf("expected %q, got %q", tt.want, got)
 			}
 		})
+	}
+}
+
+func TestWrap_SqlNoRows(t *testing.T) {
+	err := (&mysqlDriver{}).Wrap(sql.ErrNoRows)
+
+	if !errors.Is(err, dberr.ErrNotFound) {
+		t.Fatal("expected ErrNotFound")
+	}
+
+	if !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("expected original sql.ErrNoRows")
+	}
+}
+
+func TestWrap_SqlTxDone(t *testing.T) {
+	err := (&mysqlDriver{}).Wrap(sql.ErrTxDone)
+
+	if !errors.Is(err, dberr.ErrTransaction) {
+		t.Fatal("expected ErrTransaction")
+	}
+
+	if !errors.Is(err, dberr.ErrTransactionClosed) {
+		t.Fatal("expected ErrTransactionClosed")
+	}
+
+	var txErr *dberr.TransactionError
+	if !errors.As(err, &txErr) {
+		t.Fatal("expected TransactionError")
+	}
+
+	if txErr.Type != dberr.TransactionClosed {
+		t.Fatalf("expected closed, got %q", txErr.Type)
+	}
+}
+
+func TestWrap_DeadlineExceeded(t *testing.T) {
+	err := (&mysqlDriver{}).Wrap(context.DeadlineExceeded)
+
+	if !errors.Is(err, dberr.ErrTimeout) {
+		t.Fatal("expected ErrTimeout")
+	}
+
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal("expected original context.DeadlineExceeded")
+	}
+}
+
+func TestWrap_MariaDBCheckViolation(t *testing.T) {
+	original := &gomysql.MySQLError{
+		Number:  4025,
+		Message: "Check constraint 'users_age_check' is violated",
+	}
+
+	err := (&mysqlDriver{}).Wrap(original)
+
+	if !errors.Is(err, dberr.ErrValidation) {
+		t.Fatal("expected ErrValidation")
+	}
+
+	var validationErr *dberr.ValidationError
+	if !errors.As(err, &validationErr) {
+		t.Fatal("expected ValidationError")
+	}
+
+	if validationErr.Type != dberr.ValidationCheck {
+		t.Fatalf("expected check, got %q", validationErr.Type)
+	}
+
+	if !errors.Is(err, original) {
+		t.Fatal("expected original MySQLError")
+	}
+}
+
+func TestWrap_UnknownCode(t *testing.T) {
+	original := &gomysql.MySQLError{Number: 30000}
+
+	err := (&mysqlDriver{}).Wrap(original)
+
+	if !errors.Is(err, dberr.ErrInternal) {
+		t.Fatal("expected ErrInternal")
+	}
+
+	if !errors.Is(err, original) {
+		t.Fatal("expected original MySQLError")
 	}
 }
