@@ -11,7 +11,19 @@ import (
 )
 
 func init() {
-	dberr.Register(&sqliteDriver{})
+	dberr.Register(New())
+}
+
+// New returns the SQLite error wrapper.
+//
+// The returned value is a stateless dberr.Driver that does not depend on
+// global state, so wrappers for several database systems can be used in
+// the same application:
+//
+//	d := sqlite3.New()
+//	err = d.Wrap(err)
+func New() dberr.Driver {
+	return &sqliteDriver{}
 }
 
 func makeErr(msg string, code string, err error) error {

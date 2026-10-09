@@ -10,7 +10,19 @@ import (
 )
 
 func init() {
-	dberr.Register(&pgxDriver{})
+	dberr.Register(New())
+}
+
+// New returns the pgx error wrapper.
+//
+// The returned value is a stateless dberr.Driver that does not depend on
+// global state, so wrappers for several database systems can be used in
+// the same application:
+//
+//	d := pgx.New()
+//	err = d.Wrap(err)
+func New() dberr.Driver {
+	return &pgxDriver{}
 }
 
 func makeErr(msg, code string, err error) error {

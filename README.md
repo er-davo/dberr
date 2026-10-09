@@ -807,6 +807,32 @@ The retry policy belongs to the application. `dberr` only provides the classific
 
 ---
 
+# Using multiple databases in one process
+
+`dberr.Wrap` uses the driver adapter registered by that adapter's `init` function, and only one adapter can be registered per process. If one application talks to several database systems, create explicit wrappers with each adapter's `New` function and use them instead of `dberr.Wrap`:
+
+```go
+import (
+    "github.com/er-davo/dberr"
+    "github.com/er-davo/dberr/mysql"
+    "github.com/er-davo/dberr/pgx"
+)
+
+var (
+    pg = pgx.New()
+    my = mysql.New()
+)
+
+err = pg.Wrap(postgresQueryErr) // classify a PostgreSQL error
+err = my.Wrap(mysqlQueryErr)     // classify a MySQL error
+```
+
+`New` returns a stateless `dberr.Driver` that performs the same classification as `dberr.Wrap` without touching global state, so wrappers for different database systems can coexist freely in one application.
+
+For single-database applications, `dberr.Wrap` remains the simplest option.
+
+---
+
 # Wrapping errors
 
 `dberr.Wrap(nil)` returns `nil`:
@@ -853,11 +879,13 @@ errors.Join(...)
 
 rather than introducing a custom error inspection API.
 
-## 6. One driver adapter per process
+## 6. One global driver adapter per process
 
-A process registers a single global driver adapter, so an application should use dberr with one database system per adapter. Importing two adapters makes the last registered one win, and errors from the other database system will not be classified.
+`dberr.Wrap` uses a single global driver adapter: importing two adapters makes the last registered one win, and errors from the other database system will not be classified.
 
 Adapters register themselves from `init`, which means registration happens before `main`. If no adapter package is imported, `dberr.Wrap` returns the error unchanged instead of panicking.
+
+Applications that use several database systems should not rely on the global adapter: create explicit wrappers with `pgx.New()`, `sqlite3.New()` and `mysql.New()` (see [Using multiple databases in one process](#using-multiple-databases-in-one-process)).
 
 ---
 
@@ -961,6 +989,14 @@ Then register it:
 ```go
 func init() {
     dberr.Register(&myDriver{})
+}
+```
+
+An adapter should also expose a constructor so the wrapper can be used explicitly alongside other adapters:
+
+```go
+func New() dberr.Driver {
+    return &myDriver{}
 }
 ```
 

@@ -436,3 +436,17 @@ func TestWrap_UnknownCode(t *testing.T) {
 		t.Fatal("expected original PgError")
 	}
 }
+
+func TestNew(t *testing.T) {
+	d := New()
+
+	err := d.Wrap(pgx.ErrNoRows)
+
+	if !errors.Is(err, dberr.ErrNotFound) {
+		t.Fatal("expected ErrNotFound")
+	}
+
+	if !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatal("expected original pgx.ErrNoRows")
+	}
+}
